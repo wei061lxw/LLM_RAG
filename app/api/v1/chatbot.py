@@ -155,6 +155,7 @@ async def chat(
         logger.info("chat_request_processed", session_id=session.id)
 
         # After getting response, validate with Cleanlab
+        cleanlab_trace = None
         if project and result:
             # Extract user query from chat_request.messages (last user message)
             user_query = ""
@@ -189,14 +190,17 @@ async def chat(
                         messages=messages
                     )
                     logger.info(f"Cleanlab validation results: {results}")
+                    # Store results for response
+                    cleanlab_trace = results if results else None
                 except Exception as e:
                     logger.error(f"Error during Cleanlab validation: {e}", exc_info=True)
+                    cleanlab_trace = {"error": str(e)}
             else:
                 logger.warning("Could not extract user query or assistant response for validation.")
         elif not project:
             logger.warning("Cleanlab project not initialized. Skipping validation.")
 
-        return ChatResponse(messages=result)
+        return ChatResponse(messages=result, cleanlab_trace=cleanlab_trace)
     except Exception as e:
         logger.error("chat_request_failed", session_id=session.id, error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))

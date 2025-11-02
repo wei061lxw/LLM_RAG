@@ -2,8 +2,11 @@
 
 import re
 from typing import (
+    Any,
+    Dict,
     List,
     Literal,
+    Optional,
 )
 
 from pydantic import (
@@ -70,9 +73,13 @@ class ChatResponse(BaseModel):
 
     Attributes:
         messages: List of messages in the conversation.
+        cleanlab_trace: Optional Cleanlab validation trace/results.
     """
 
     messages: List[Message] = Field(..., description="List of messages in the conversation")
+    cleanlab_trace: Optional[Dict[str, Any]] = Field(
+        default=None, description="Cleanlab validation trace/results if available"
+    )
 
 
 class StreamResponse(BaseModel):

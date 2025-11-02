@@ -227,6 +227,50 @@ async def login(
         raise HTTPException(status_code=422, detail=str(ve))
 
 
+@router.post("/guest-session", response_model=SessionResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["register"][0])
+async def create_guest_session(request: Request):
+    """Create a guest session without requiring authentication.
+
+    This endpoint creates an anonymous user and session automatically,
+    allowing users to chat without registration or login.
+
+    Args:
+        request: The FastAPI request object for rate limiting.
+
+    Returns:
+        SessionResponse: The session ID, name, and access token
+    """
+    try:
+        # Create anonymous guest user with random email
+        guest_email = f"guest_{uuid.uuid4().hex[:12]}@guest.local"
+        guest_password = User.hash_password(str(uuid.uuid4()))
+        
+        # Create guest user
+        user = await db_service.create_user(email=guest_email, password=guest_password)
+
+        # Generate a unique session ID
+        session_id = str(uuid.uuid4())
+
+        # Create session in database
+        session = await db_service.create_session(session_id, user.id, name="Guest Session")
+
+        # Create access token for the session
+        token = create_access_token(session_id)
+
+        logger.info(
+            "guest_session_created",
+            session_id=session_id,
+            user_id=user.id,
+            expires_at=token.expires_at.isoformat(),
+        )
+
+        return SessionResponse(session_id=session_id, name=session.name, token=token)
+    except Exception as e:
+        logger.error("guest_session_creation_failed", error=str(e), exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to create guest session: {str(e)}")
+
+
 @router.post("/session", response_model=SessionResponse)
 async def create_session(user: User = Depends(get_current_user)):
     """Create a new chat session for the authenticated user.

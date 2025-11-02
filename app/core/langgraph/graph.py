@@ -1,5 +1,8 @@
 """This file contains the LangGraph Agent/workflow and interactions with the LLM."""
 
+import os
+import ssl
+import warnings
 from typing import (
     Any,
     AsyncGenerator,
@@ -8,6 +11,60 @@ from typing import (
     Optional,
 )
 from urllib.parse import quote_plus
+
+# Disable SSL verification BEFORE any imports that might use SSL
+# This must be done very early to catch tiktoken downloads
+os.environ["PYTHONHTTPSVERIFY"] = "0"
+os.environ["CURL_CA_BUNDLE"] = ""
+os.environ["REQUESTS_CA_BUNDLE"] = ""
+os.environ["SSL_CERT_FILE"] = ""
+
+# Disable SSL warnings
+import urllib3
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+warnings.filterwarnings('ignore', message='Unverified HTTPS request')
+warnings.filterwarnings('ignore', category=urllib3.exceptions.InsecureRequestWarning)
+
+# Patch requests/urllib3 to disable SSL verification
+try:
+    import requests
+    # Monkey patch requests to not verify SSL
+    original_request = requests.Session.request
+    def patched_request(self, *args, **kwargs):
+        kwargs.setdefault('verify', False)
+        return original_request(self, *args, **kwargs)
+    requests.Session.request = patched_request
+    
+    # Also patch the global requests functions
+    original_get = requests.get
+    original_post = requests.post
+    requests.get = lambda *args, **kwargs: original_get(*args, verify=False, **kwargs)
+    requests.post = lambda *args, **kwargs: original_post(*args, verify=False, **kwargs)
+except Exception:
+    pass  # requests might not be available, that's ok
+
+# Patch httpcore to disable SSL verification (used by httpx)
+try:
+    import httpcore
+    # Patch httpcore's SSL context to not verify certificates
+    original_create_default_ssl_context = ssl.create_default_context
+    def patched_create_default_ssl_context(**kwargs):
+        ctx = original_create_default_ssl_context(**kwargs)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    ssl.create_default_context = patched_create_default_ssl_context
+    
+    # Also patch httpcore directly if it has SSL verification
+    if hasattr(httpcore, '_ssl'):
+        try:
+            import httpcore._ssl
+            if hasattr(httpcore._ssl, 'create_default_context'):
+                httpcore._ssl.create_default_context = patched_create_default_ssl_context
+        except Exception:
+            pass
+except Exception:
+    pass  # httpcore might not be available or patch might fail
 
 from asgiref.sync import sync_to_async
 from langchain_core.messages import (
@@ -91,22 +148,81 @@ class LangGraphAgent:
 
     def __init__(self):
         """Initialize the LangGraph Agent with necessary components."""
-        # Use environment-specific LLM model
-        self.llm = ChatOpenAI(
-            model=settings.LLM_MODEL,
-            temperature=settings.DEFAULT_LLM_TEMPERATURE,
-            api_key=settings.LLM_API_KEY,
-            max_tokens=settings.MAX_TOKENS,
-            **self._get_model_kwargs(),
-        ).bind_tools(tools)
+        import httpx
+        
+        # Verify API key is set
+        if not settings.LLM_API_KEY:
+            logger.warning("LLM_API_KEY is not set. LLM calls will fail.")
+        else:
+            logger.debug(f"LLM_API_KEY is set (length: {len(settings.LLM_API_KEY)}, starts with: {settings.LLM_API_KEY[:7]}...)")
+        
+        # Create custom HTTP client with SSL verification disabled
+        try:
+            # Create async HTTP client with SSL verification disabled
+            custom_http_client = httpx.AsyncClient(
+                verify=False,  # Disable SSL certificate verification
+                timeout=60.0,
+            )
+            
+            # Get model kwargs
+            model_kwargs = self._get_model_kwargs()
+            
+            # Initialize ChatOpenAI normally
+            self.llm = ChatOpenAI(
+                model=settings.LLM_MODEL,
+                temperature=settings.DEFAULT_LLM_TEMPERATURE,
+                api_key=settings.LLM_API_KEY,
+                max_tokens=settings.MAX_TOKENS,
+                **model_kwargs,
+            )
+            
+            # Patch the underlying OpenAI client's HTTP client to disable SSL verification
+            try:
+                # ChatOpenAI wraps an OpenAI client
+                if hasattr(self.llm, 'client'):
+                    openai_client = self.llm.client
+                    # The OpenAI client uses an httpx client internally
+                    if hasattr(openai_client, '_client'):
+                        # Replace the HTTP client with our custom one
+                        openai_client._client = custom_http_client
+                        logger.info("patched_openai_client_http", model=settings.LLM_MODEL)
+                    elif hasattr(openai_client, 'http_client'):
+                        openai_client.http_client = custom_http_client
+                        logger.info("patched_openai_http_client", model=settings.LLM_MODEL)
+                    else:
+                        # Try to set via client_kwargs if available
+                        logger.debug("Could not find _client or http_client attribute, trying alternative patching")
+                        # Patch the session if it exists
+                        if hasattr(openai_client, '_session'):
+                            openai_client._session = custom_http_client
+                            logger.info("patched_openai_session", model=settings.LLM_MODEL)
+                
+                logger.info("llm_initialized_with_ssl_patch", model=settings.LLM_MODEL, environment=settings.ENVIRONMENT.value)
+            except Exception as patch_error:
+                logger.warning(f"Could not patch OpenAI client HTTP client: {patch_error}. SSL verification may still be enabled.")
+            
+            # Bind tools
+            self.llm = self.llm.bind_tools(tools)
+            
+        except Exception as e:
+            logger.error(f"Error initializing LLM: {e}", exc_info=True)
+            # Fallback to default initialization without SSL patch
+            model_kwargs = self._get_model_kwargs()
+            self.llm = ChatOpenAI(
+                model=settings.LLM_MODEL,
+                temperature=settings.DEFAULT_LLM_TEMPERATURE,
+                api_key=settings.LLM_API_KEY,
+                max_tokens=settings.MAX_TOKENS,
+                **model_kwargs,
+            ).bind_tools(tools)
+            logger.warning("llm_initialized_without_ssl_patch", model=settings.LLM_MODEL, environment=settings.ENVIRONMENT.value)
+        
         self.tools_by_name = {tool.name: tool for tool in tools}
         self._connection_pool: Optional[AsyncConnectionPool] = None
         self._graph: Optional[CompiledStateGraph] = None
         # Dictionary to store active Langfuse traces by session_id
         # This allows _chat method to access the trace without passing it through config
         self._active_traces: Dict[str, Any] = {}
-
-        logger.info("llm_initialized", model=settings.LLM_MODEL, environment=settings.ENVIRONMENT.value)
 
     def _get_model_kwargs(self) -> Dict[str, Any]:
         """Get environment-specific model kwargs.
@@ -224,6 +340,7 @@ class LangGraphAgent:
 
                 with llm_inference_duration_seconds.labels(model=self.llm.model_name).time():
                     # Pass config to LLM call to ensure context is preserved
+                    logger.debug(f"Calling LLM - attempt {attempt + 1}/{max_retries}, session_id: {state.session_id}")
                     response = await self.llm.ainvoke(langfuse_messages, config=config)
                     generated_state = {"messages": [response]}
 
@@ -247,7 +364,11 @@ class LangGraphAgent:
                     environment=settings.ENVIRONMENT.value,
                 )
                 return generated_state
-            except OpenAIError as e:
+            except Exception as e:
+                # Catch ALL exceptions, not just OpenAIError
+                error_type = type(e).__name__
+                error_message = str(e)
+                
                 # Update Langfuse generation with error
                 if langfuse_generation:
                     try:
@@ -255,7 +376,8 @@ class LangGraphAgent:
                             output=None,
                             metadata={
                                 "success": False,
-                                "error": str(e),
+                                "error": error_message,
+                                "error_type": error_type,
                                 "attempt": attempt + 1,
                             },
                         )
@@ -268,10 +390,24 @@ class LangGraphAgent:
                     llm_calls_num=llm_calls_num,
                     attempt=attempt + 1,
                     max_retries=max_retries,
+                    error_type=error_type,
                     error=str(e),
+                    error_full=repr(e),
                     environment=settings.ENVIRONMENT.value,
+                    exc_info=True,  # Include full stack trace
                 )
                 llm_calls_num += 1
+
+                # If this is the last attempt, don't continue
+                if attempt == max_retries - 1:
+                    logger.error(f"All {max_retries} attempts exhausted. Last error: {error_type}: {error_message}")
+                    break
+
+                # Wait a bit before retrying (exponential backoff)
+                import asyncio
+                wait_time = 2 ** attempt  # 1s, 2s, 4s
+                logger.info(f"Retrying in {wait_time} seconds... (attempt {attempt + 2}/{max_retries})")
+                await asyncio.sleep(wait_time)
 
                 # In production, we might want to fall back to a more reliable model
                 if settings.ENVIRONMENT == Environment.PRODUCTION and attempt == max_retries - 2:

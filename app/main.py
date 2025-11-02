@@ -16,7 +16,8 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from langfuse import Langfuse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -116,12 +117,26 @@ app.add_middleware(
 # Include API router
 app.include_router(api_router, prefix=settings.API_V1_STR)
 
+# Mount static files
+import os
+static_dir = os.path.join(os.path.dirname(__file__), "static")
+if os.path.exists(static_dir):
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
 
 @app.get("/")
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["root"][0])
 async def root(request: Request):
-    """Root endpoint returning basic API information."""
+    """Root endpoint serving the chat interface."""
     logger.info("root_endpoint_called")
+    # Check if requesting HTML (via Accept header or direct browser request)
+    accept_header = request.headers.get("accept", "")
+    if "text/html" in accept_header or not accept_header.startswith("application/json"):
+        # Serve chat interface
+        chat_html_path = os.path.join(static_dir, "chat.html")
+        if os.path.exists(chat_html_path):
+            return FileResponse(chat_html_path)
+    # Otherwise return JSON API info
     return {
         "name": settings.PROJECT_NAME,
         "version": settings.VERSION,

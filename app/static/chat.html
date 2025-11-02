@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat Interface - FastAPI LangGraph Template</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .container {
+            width: 90%;
+            max-width: 900px;
+            height: 90vh;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        .auth-section {
+            padding: 20px;
+            border-bottom: 1px solid #e0e0e0;
+            background: #f5f5f5;
+        }
+
+        .auth-section.hidden {
+            display: none;
+        }
+
+        .auth-form {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .auth-form input {
+            flex: 1;
+            min-width: 200px;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            font-size: 14px;
+        }
+
+        .auth-form button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            background: #667eea;
+            color: white;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        .auth-form button:hover {
+            background: #5568d3;
+        }
+
+        .auth-info {
+            margin-top: 10px;
+            padding: 10px;
+            background: #e3f2fd;
+            border-radius: 8px;
+            font-size: 12px;
+            color: #1976d2;
+        }
+
+        .messages-container {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            background: #fafafa;
+        }
+
+        .message {
+            margin-bottom: 16px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .message.user {
+            align-items: flex-end;
+        }
+
+        .message.assistant {
+            align-items: flex-start;
+        }
+
+        .message-content {
+            max-width: 70%;
+            padding: 12px 16px;
+            border-radius: 18px;
+            word-wrap: break-word;
+            white-space: pre-wrap;
+        }
+
+        .message.user .message-content {
+            background: #667eea;
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+
+        .message.assistant .message-content {
+            background: white;
+            color: #333;
+            border: 1px solid #e0e0e0;
+            border-bottom-left-radius: 4px;
+        }
+
+        .message-role {
+            font-size: 11px;
+            color: #999;
+            margin-bottom: 4px;
+            padding: 0 4px;
+        }
+
+        .cleanlab-trace {
+            margin-top: 8px;
+            padding: 8px 12px;
+            background: #fff3cd;
+            border: 1px solid #ffc107;
+            border-radius: 8px;
+            font-size: 12px;
+            max-width: 100%;
+        }
+
+        .cleanlab-trace h4 {
+            margin-bottom: 4px;
+            color: #856404;
+            font-size: 12px;
+        }
+
+        .cleanlab-trace pre {
+            margin: 0;
+            font-size: 11px;
+            color: #856404;
+            overflow-x: auto;
+        }
+
+        .input-section {
+            padding: 20px;
+            border-top: 1px solid #e0e0e0;
+            background: white;
+        }
+
+        .input-container {
+            display: flex;
+            gap: 10px;
+        }
+
+        .input-container input {
+            flex: 1;
+            padding: 12px 16px;
+            border: 2px solid #e0e0e0;
+            border-radius: 24px;
+            font-size: 14px;
+            outline: none;
+        }
+
+        .input-container input:focus {
+            border-color: #667eea;
+        }
+
+        .input-container button {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 24px;
+            background: #667eea;
+            color: white;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        .input-container button:hover:not(:disabled) {
+            background: #5568d3;
+        }
+
+        .input-container button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .status {
+            margin-top: 8px;
+            font-size: 12px;
+            color: #666;
+            text-align: center;
+        }
+
+        .status.error {
+            color: #d32f2f;
+        }
+
+        .status.success {
+            color: #388e3c;
+        }
+
+        .loading {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border: 2px solid #667eea;
+            border-radius: 50%;
+            border-top-color: transparent;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Chat Interface</h1>
+        </div>
+
+        <div class="auth-section hidden" id="authSection">
+            <div class="auth-form">
+                <input type="email" id="emailInput" placeholder="Email" value="test@example.com">
+                <input type="password" id="passwordInput" placeholder="Password" value="testpass123">
+                <button onclick="register()">Register</button>
+                <button onclick="login()">Login</button>
+            </div>
+            <div class="auth-info" id="authInfo"></div>
+        </div>
+
+        <div class="messages-container" id="messagesContainer">
+            <div class="message assistant">
+                <div class="message-content">
+                    Welcome! Setting up your chat session...
+                </div>
+            </div>
+        </div>
+
+        <div class="input-section">
+            <div class="input-container">
+                <input 
+                    type="text" 
+                    id="messageInput" 
+                    placeholder="Type your message..." 
+                    onkeypress="handleKeyPress(event)"
+                    disabled
+                >
+                <button id="sendButton" onclick="sendMessage()" disabled>Send</button>
+            </div>
+            <div class="status" id="status"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = '/api/v1';
+        let userToken = null;
+        let sessionToken = null;
+        let messages = [];
+
+        async function showStatus(message, isError = false) {
+            const statusEl = document.getElementById('status');
+            statusEl.textContent = message;
+            statusEl.className = `status ${isError ? 'error' : 'success'}`;
+            setTimeout(() => {
+                statusEl.textContent = '';
+                statusEl.className = 'status';
+            }, 5000);
+        }
+
+        async function register() {
+            const email = document.getElementById('emailInput').value;
+            const password = document.getElementById('passwordInput').value;
+            
+            if (!email || !password) {
+                showStatus('Please enter email and password', true);
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/auth/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, password })
+                });
+
+                const data = await response.json();
+                
+                if (response.ok) {
+                    userToken = data.token;
+                    showStatus('Registration successful! Creating session...');
+                    await createSession();
+                } else {
+                    showStatus(`Registration failed: ${data.detail || 'Unknown error'}`, true);
+                }
+            } catch (error) {
+                showStatus(`Registration error: ${error.message}`, true);
+            }
+        }
+
+        async function login() {
+            const email = document.getElementById('emailInput').value;
+            const password = document.getElementById('passwordInput').value;
+            
+            if (!email || !password) {
+                showStatus('Please enter email and password', true);
+                return;
+            }
+
+            try {
+                const formData = new FormData();
+                formData.append('username', email);
+                formData.append('password', password);
+                formData.append('grant_type', 'password');
+
+                const response = await fetch(`${API_BASE}/auth/login`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+                
+                if (response.ok) {
+                    userToken = data.access_token;
+                    showStatus('Login successful! Creating session...');
+                    await createSession();
+                } else {
+                    showStatus(`Login failed: ${data.detail || 'Unknown error'}`, true);
+                }
+            } catch (error) {
+                showStatus(`Login error: ${error.message}`, true);
+            }
+        }
+
+        async function createSession() {
+            if (!userToken) {
+                showStatus('Please login first', true);
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/auth/session`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${userToken}`
+                    }
+                });
+
+                const data = await response.json();
+                
+                if (response.ok) {
+                    sessionToken = data.token.access_token;
+                    document.getElementById('authSection').classList.add('hidden');
+                    document.getElementById('messageInput').disabled = false;
+                    document.getElementById('sendButton').disabled = false;
+                    document.getElementById('authInfo').textContent = `Session created: ${data.session_id}`;
+                    showStatus('Ready to chat!');
+                    
+                    // Clear welcome message
+                    messages = [];
+                    document.getElementById('messagesContainer').innerHTML = '';
+                } else {
+                    showStatus(`Session creation failed: ${data.detail || 'Unknown error'}`, true);
+                }
+            } catch (error) {
+                showStatus(`Session creation error: ${error.message}`, true);
+            }
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                sendMessage();
+            }
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const message = input.value.trim();
+            
+            if (!message || !sessionToken) {
+                return;
+            }
+
+            // Add user message to UI
+            addMessage('user', message);
+            input.value = '';
+            
+            // Disable input while processing
+            input.disabled = true;
+            document.getElementById('sendButton').disabled = true;
+            
+            // Add user message to messages array
+            messages.push({ role: 'user', content: message });
+
+            try {
+                const response = await fetch(`${API_BASE}/chatbot/chat`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${sessionToken}`
+                    },
+                    body: JSON.stringify({
+                        messages: messages
+                    })
+                });
+
+                const data = await response.json();
+                
+                if (response.ok) {
+                    // Get the assistant's response (last message in response)
+                    const assistantMessage = data.messages.find(m => m.role === 'assistant');
+                    if (assistantMessage) {
+                        // Add message with cleanlab trace if available
+                        addMessage('assistant', assistantMessage.content, data.cleanlab_trace || null);
+                        // Update messages array with full conversation
+                        messages = data.messages;
+                    }
+                } else {
+                    showStatus(`Error: ${data.detail || 'Unknown error'}`, true);
+                    addMessage('assistant', `Error: ${data.detail || 'Failed to get response'}`);
+                }
+            } catch (error) {
+                showStatus(`Request error: ${error.message}`, true);
+                addMessage('assistant', `Error: ${error.message}`);
+            } finally {
+                input.disabled = false;
+                document.getElementById('sendButton').disabled = false;
+                input.focus();
+            }
+        }
+
+        function addMessage(role, content, cleanlabTrace = null) {
+            const container = document.getElementById('messagesContainer');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${role}`;
+            
+            const roleSpan = document.createElement('div');
+            roleSpan.className = 'message-role';
+            roleSpan.textContent = role.toUpperCase();
+            
+            const contentDiv = document.createElement('div');
+            contentDiv.className = 'message-content';
+            contentDiv.textContent = content;
+            
+            messageDiv.appendChild(roleSpan);
+            messageDiv.appendChild(contentDiv);
+            
+            // Add cleanlab trace if available
+            if (cleanlabTrace) {
+                const traceDiv = document.createElement('div');
+                traceDiv.className = 'cleanlab-trace';
+                traceDiv.innerHTML = `
+                    <h4>Cleanlab Trace</h4>
+                    <pre>${JSON.stringify(cleanlabTrace, null, 2)}</pre>
+                `;
+                messageDiv.appendChild(traceDiv);
+            }
+            
+            container.appendChild(messageDiv);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        async function createGuestSession() {
+            try {
+                showStatus('Creating guest session...');
+                const response = await fetch(`${API_BASE}/auth/guest-session`, {
+                    method: 'POST'
+                });
+
+                const data = await response.json();
+                
+                if (response.ok) {
+                    sessionToken = data.token.access_token;
+                    document.getElementById('authSection').classList.add('hidden');
+                    document.getElementById('messageInput').disabled = false;
+                    document.getElementById('sendButton').disabled = false;
+                    
+                    // Clear welcome message
+                    messages = [];
+                    document.getElementById('messagesContainer').innerHTML = '';
+                    
+                    showStatus('Ready to chat!');
+                } else {
+                    showStatus(`Failed to create session: ${data.detail || 'Unknown error'}`, true);
+                    document.getElementById('authSection').classList.remove('hidden');
+                }
+            } catch (error) {
+                showStatus(`Error: ${error.message}`, true);
+                document.getElementById('authSection').classList.remove('hidden');
+            }
+        }
+
+        // Automatically create guest session on page load
+        window.addEventListener('load', () => {
+            // Check for stored tokens first (optional)
+            const storedSessionToken = localStorage.getItem('sessionToken');
+            
+            if (storedSessionToken) {
+                sessionToken = storedSessionToken;
+                document.getElementById('authSection').classList.add('hidden');
+                document.getElementById('messageInput').disabled = false;
+                document.getElementById('sendButton').disabled = false;
+                document.getElementById('messagesContainer').innerHTML = '';
+            } else {
+                // Create guest session automatically
+                createGuestSession();
+            }
+        });
+    </script>
+</body>
+</html>
+
